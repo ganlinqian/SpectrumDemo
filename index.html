@@ -202,7 +202,7 @@
         let currentGlobalState = 'normal';
         let isAutoNorm = true;
         let p = { scale:4, cut:15, gain:70, boost:30 };
-        let gainBoost = 1.0; // 1.0 = normal, 1.2 = boosted
+        let gainOffset = 0; // Fixed gain offset when a device is active
 
         window.onload = function() {
             initUI();
@@ -347,8 +347,8 @@
                     if(bin>=bufferLength) continue;
                     let db = dataArray[bin]; if(db===-Infinity) db=-160;
                     let boost = targetFreq>2000 ? p.boost * Math.log10(targetFreq/2000) : 0;
-                    // Apply the gain boost dynamically
-                    let norm = (db + (p.gain * gainBoost) + autoGainOffset + boost + 100) * 2.5 - 30; 
+                    // Apply the gain offset dynamically
+                    let norm = (db + p.gain + gainOffset + autoGainOffset + boost + 100) * 2.5 - 30; 
                     if(norm<0) norm=0; if(norm>255) norm=255;
                     ctx.fillStyle = colorMap[Math.floor(norm)];
                     ctx.fillRect(w-1, y, 1, 1);
@@ -373,8 +373,7 @@
             if (device === 'No Device') {
                 resEl.innerText = "NO DEVICE"; resEl.style.color = "#333"; 
                 subEl.innerText = "Standby"; 
-                gainBoost = 1.0; // Restore normal gain 
-                gainBoost = 1.0; // Restore normal gain
+                gainOffset = 0; // Restore normal gain
                 // 立即将两个音源渐出
                 const activeGain = currentTargetPlayer === audioPlayerA ? fileVisualGainB : fileVisualGainA;
                 activeGain.gain.cancelScheduledValues(now);
@@ -391,7 +390,7 @@
             resEl.style.color = state === 'normal' ? "#009900" : "#d32f2f";
             subEl.innerText = state === 'normal' ? "Status: Normal" : "Status: ABNORMAL!";
             subEl.style.color = state === 'normal' ? "#555" : "#d32f2f";
-            gainBoost = 1.4; // Apply 20% gain boost for any active device
+            gainOffset = 10; // Apply fixed +20 gain offset
             
             const url = registry[device][state];
             if(url) {
