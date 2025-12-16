@@ -1,0 +1,535 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Spectrogramv0</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js" type="text/javascript"></script>
+    <style>
+        body { margin: 0; padding: 0; font-family: 'Roboto', sans-serif; background-color: #dcdcdc; color: #333; height: 100vh; width: 100vw; overflow: hidden; user-select: none; }
+        
+        /* --- 1. 启动设置页 --- */
+        #setup-view { 
+            display: flex; flex-direction: column; align-items: center; justify-content: start; 
+            height: 100%; width: 100%; z-index: 100; background: #fff; position: absolute; top:0; left:0; 
+            overflow-y: auto; padding: 20px 0;
+        }
+        .section-card { width: 85%; background: #f9f9f9; border: 1px solid #ddd; border-radius: 8px; padding: 15px; margin-bottom: 15px; }
+        .setting-row { display: flex; align-items: center; margin-bottom: 10px; font-size: 13px; }
+        .setting-label { width: 90px; font-weight: bold; color: #444; }
+        input[type="range"] { flex: 1; height: 5px; cursor: pointer; }
+        select.device-picker { width: 100%; padding: 8px; margin-bottom: 10px; }
+        .file-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 12px;}
+        .status-dot { width: 10px; height: 10px; border-radius: 50%; background: #ccc; display: inline-block; margin-left: 5px; }
+        .status-dot.loaded { background: #009900; }
+        
+        button.primary { background: #0078d7; color: white; border: none; width: 90%; padding: 15px; border-radius: 6px; font-weight: bold; font-size: 16px; margin-bottom: 15px;}
+        button.ctrl { background: #eee; color: #333; border: 1px solid #ccc; width: 90%; padding: 12px; border-radius: 6px; font-weight: bold;}
+
+        /* --- 2. 展示页 (布局修复) --- */
+        #display-view { 
+            display: none; height: 100%; width: 100%; flex-direction: column; position: relative; 
+            /* 🔴 修复点 2: 确保 display-view 占据整个视口 */
+        }
+        
+        /* 顶部状态条 */
+        #display-header {
+            height: 40px; background: #333; color: #fff; display: flex; align-items: center; justify-content: space-between; padding: 0 15px; font-size: 12px;
+            flex-shrink: 0; /* 不会被挤压 */
+        }
+
+        /* 画布区域 (中间自适应) */
+        #canvas-wrapper { 
+            flex: 1; /* 占据剩余所有空间, 会随着 #text-container 调整而变化 */
+            position: relative; background: #fff; width: 100%; overflow: hidden;
+        }
+        
+        /* 标尺 */
+        #y-axis { position: absolute; top: 0; left: 5px; height: 100%; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 10px 0; box-sizing: border-box; }
+        .ruler-tag { background: rgba(255,255,255,0.8); padding: 2px 4px; font-size: 10px; color: #000; font-family: monospace; border-radius: 2px; font-weight: bold; }
+
+        /* 底部结果栏 (固定高度，确保不被遮挡) */
+        #text-container { 
+            /* 🔴 修复点 2: 使用固定比例高度确保不被浏览器 UI 遮挡 */
+            height: 30vh; /* 设置为视口高度的 30% */
+            min-height: 120px; /* 最小高度保证内容显示 */
+            max-height: 300px; /* 最大高度限制，防止过大 */
+            flex-shrink: 0; /* 不会被挤压 */
+
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            background: #f0f0f0; border-top: 2px solid #ccc; z-index: 20;
+            box-shadow: 0 -2px 10px rgba(0,0,0,0.1);
+        }
+        #status-label { font-size: 12px; color: #888; margin-bottom: 5px; letter-spacing: 1px;}
+        #status-result { font-size: 36px; font-weight: bold; color: #333; line-height: 1.2; }
+        #status-sub { font-size: 16px; color: #666; margin-top: 5px; background: #ddd; padding: 2px 10px; border-radius: 10px;}
+
+        /* 隐藏面板 */
+        #hidden-settings { display: none; position: absolute; top: 40px; left: 0; width: 100%; background: rgba(255,255,255,0.95); padding: 15px; border-bottom: 1px solid #ccc; z-index: 100; box-sizing: border-box;}
+        #settings-trigger { position: absolute; top: 0; right: 0; width: 50px; height: 40px; z-index: 90; opacity: 0; }
+        
+        /* 保持 Canvas 样式 */
+        canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+
+        /* --- 3. 控制端 (保持不变) --- */
+        #control-view { display: none; padding: 15px; text-align: center; height: 100%; background: #eee; overflow-y: auto; }
+        .grid-container { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+        .device-btn { padding: 15px; background: #fff; border: 1px solid #ccc; border-radius: 6px; font-weight: bold; color: #333; }
+        .state-toggle { display: flex; margin-bottom: 15px; background: #fff; border-radius: 6px; border: 1px solid #ccc; overflow: hidden; }
+        .state-opt { flex: 1; padding: 12px; font-weight: bold; font-size: 14px; text-align: center;}
+        .state-opt.active { background: #d32f2f; color: white; }
+        .state-opt.normal.active { background: #009900; }
+
+    </style>
+</head>
+<body>
+
+    <!-- 新增第二个 Audio 元素用于交叉渐变 -->
+    <audio id="audio-player-a" loop crossOrigin="anonymous"></audio>
+    <audio id="audio-player-b" loop crossOrigin="anonymous"></audio>
+
+    <!-- 1. 设置页 -->
+    <div id="setup-view">
+        <h3>specv1</h3>
+        <p style="font-size:12px; color:green;" id="conn-status">正在连接服务器...</p>
+
+        <div class="section-card">
+            <div style="font-size:12px; color:#999; margin-bottom:10px;">音频文件加载</div>
+            <select id="device-picker" class="device-picker" onchange="updateUploadUI()"></select>
+            <div class="file-row">
+                <span>正常 (Normal):</span>
+                <input type="file" id="file-input-normal" accept=".wav, .mp3">
+                <span id="dot-normal" class="status-dot"></span>
+            </div>
+            <div class="file-row">
+                <span>异常 (Abnormal):</span>
+                <input type="file" id="file-input-abnormal" accept=".wav, .mp3">
+                <span id="dot-abnormal" class="status-dot"></span>
+            </div>
+        </div>
+
+        <div class="section-card">
+            <div style="font-size:12px; color:#999; margin-bottom:10px;">显示微调</div>
+            <div class="setting-row" style="display: none;">
+                <span class="setting-label">标尺倍率:</span>
+                <input type="range" id="p-scale" min="1" max="8" value="4" oninput="syncParams()">
+            </div>
+            <div class="setting-row">
+                <span class="setting-label">显示增益:</span>
+                <input type="range" id="p-gain" min="0" max="150" value="70" oninput="syncParams()">
+            </div>
+            <div class="setting-row">
+                <span class="setting-label">高频补偿:</span>
+                <input type="range" id="p-boost" min="0" max="60" value="30" oninput="syncParams()">
+            </div>
+        </div>
+
+        <div style="width:85%; display:flex; align-items:center; margin-bottom:15px;">
+            <input type="checkbox" id="use-mic" checked>
+            <label for="use-mic" style="font-size:14px; margin-left:8px;">启用麦克风叠加</label>
+        </div>
+
+        <button class="primary" onclick="startDisplay()">启动展示端</button>
+        <button class="ctrl" onclick="startController()">我是控制端</button>
+    </div>
+
+    <!-- 2. 展示端 -->
+    <div id="display-view">
+        <div id="display-header">
+            <span>SPECTRUM ANALYZER</span>
+            <div id="auto-scale-btn" class="active" onclick="toggleAuto()">Auto: ON</div>
+            <div id="settings-trigger" onclick="toggleHiddenSettings()"></div> <!-- 隐形点击区 -->
+        </div>
+
+        <!-- 隐藏面板 -->
+        <div id="hidden-settings">
+            <div id="settings-clone-target"></div>
+        </div>
+
+        <div id="canvas-wrapper">
+            <div id="y-axis">
+                <span class="ruler-tag" id="lbl-max">20k</span>
+                <span class="ruler-tag" id="lbl-mid">10k</span>
+                <span class="ruler-tag">0Hz</span>
+            </div>
+            <canvas id="visualizer"></canvas>
+        </div>
+        
+        <!-- 底部结果栏：结论显示区域 -->
+        <div id="text-container">
+            <div id="status-label">DETECTION RESULT</div>
+            <div id="status-result">NO DEVICE</div>
+            <div id="status-sub">System Standby</div>
+        </div>
+    </div>
+
+    <!-- 3. 控制端 -->
+    <div id="control-view">
+        <button onclick="exitController()" style="padding:5px 10px; margin-bottom:10px;">⬅ 返回设置</button>
+        
+        <div class="state-toggle">
+            <div id="btn-state-normal" class="state-opt normal active" onclick="setGlobalState('normal')">Normal</div>
+            <div id="btn-state-abnormal" class="state-opt" onclick="setGlobalState('abnormal')">Abnormal</div>
+        </div>
+
+        <button class="device-btn" style="width:100%; margin-bottom:20px; background:#333; color:#fff;" onclick="sendCmd('No Device')">NO DEVICE (Reset)</button>
+
+        <div id="device-grid" class="grid-container"></div>
+    </div>
+
+    <script>
+        // 🔴 必须修改：固定 Topic
+        const myTopic = "demo/class/v38_final_fix_audio"; 
+        // 🔒 HTTPS 配置：使用 WSS (WebSocket Secure) 端口
+        const mqttConfig = { host: "broker.emqx.io", port: 8084, path: "/mqtt", useSSL: true };
+
+        // const deviceList = ["Router", "Projector", "Microwave", "Heater", "Desktop", "AirConditioner", "3DPrinter", "Refridgerator", "Humidifier", "DeskLamp"];
+        const deviceList = ["Router", "Electric heater", "Microwave", "Kettle", "Desktop", "AirConditioner", "3DPrinter", "Refridgerator", "Humidifier", "DeskLamp"];
+        const registry = {};
+        deviceList.forEach(d => registry[d] = { normal: null, abnormal: null });
+
+        // 🔴 修复点 1: 交叉渐变所需的变量
+        let client, audioCtx, analyser;
+        let micNode, micGainNode;
+        // A/B 两套音频源和增益节点
+        const audioPlayerA = document.getElementById('audio-player-a');
+        const audioPlayerB = document.getElementById('audio-player-b');
+        let fileNodeA, fileNodeB, fileVisualGainA, fileVisualGainB, fileOutputGainA, fileOutputGainB;
+        let currentActivePlayer = null; // 追踪当前正在播放（从 1.0 渐出）的播放器
+        let currentTargetPlayer = audioPlayerA; // 追踪下一个要加载/渐入的播放器
+
+        let currentGlobalState = 'normal';
+        let isAutoNorm = true;
+        let p = { scale:4, cut:15, gain:70, boost:30 };
+
+        window.onload = function() {
+            initUI();
+            connectMQTT(false);
+        };
+        // ... (initUI, handleUpload, updateUploadUI 保持不变) ...
+        function initUI() {
+            const picker = document.getElementById('device-picker');
+            const grid = document.getElementById('device-grid');
+            deviceList.forEach(dev => {
+                let opt = document.createElement('option'); opt.value = dev; opt.innerText = dev; picker.appendChild(opt);
+                let btn = document.createElement('button'); btn.className = "device-btn"; btn.innerText = dev; btn.onclick = () => sendCmd(dev); grid.appendChild(btn);
+            });
+            document.getElementById('file-input-normal').addEventListener('change', (e) => handleUpload(e, 'normal'));
+            document.getElementById('file-input-abnormal').addEventListener('change', (e) => handleUpload(e, 'abnormal'));
+        }
+
+        function handleUpload(e, state) {
+            const dev = document.getElementById('device-picker').value;
+            if(e.target.files[0]) {
+                registry[dev][state] = URL.createObjectURL(e.target.files[0]);
+                updateUploadUI();
+            }
+        }
+        function updateUploadUI() {
+            const dev = document.getElementById('device-picker').value;
+            document.getElementById('dot-normal').className = registry[dev].normal ? "status-dot loaded" : "status-dot";
+            document.getElementById('dot-abnormal').className = registry[dev].abnormal ? "status-dot loaded" : "status-dot";
+        }
+        function toggleAuto() {
+            isAutoNorm = !isAutoNorm;
+            const btn = document.getElementById('auto-scale-btn');
+            btn.innerText = isAutoNorm ? "Auto: ON" : "Auto: OFF";
+            btn.className = isAutoNorm ? "active" : "";
+        }
+
+        function syncParams() {
+            p.gain = parseInt(document.getElementById('p-gain').value);
+            p.boost = parseInt(document.getElementById('p-boost').value);
+            // Sync UI
+            try { 
+                const hiddenInput = document.querySelector(`#hidden-settings #p-gain`);
+                if(hiddenInput) hiddenInput.value = p.gain;
+            } catch(e){}
+            // Set fixed labels for the frequency axis
+            document.getElementById('lbl-max').innerText = "20k";
+            document.getElementById('lbl-mid').innerText = "10k";
+        }
+
+        // --- 核心：音频引擎 (实现交叉渐变) ---
+        async function initAudioEngine() {
+            if(audioCtx) return;
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioCtx = new AudioContext();
+            analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 4096;
+            analyser.smoothingTimeConstant = 0.2; // 降噪
+
+            // 1. 文件播放线路 A
+            fileNodeA = audioCtx.createMediaElementSource(audioPlayerA);
+            fileVisualGainA = audioCtx.createGain(); // 视觉增益 (连接到 analyser)
+            fileOutputGainA = audioCtx.createGain(); // 静音增益 (连接到 destination)
+            fileVisualGainA.gain.value = 0.0;
+            fileOutputGainA.gain.value = 0.001; 
+            fileNodeA.connect(fileVisualGainA).connect(analyser); 
+            fileNodeA.connect(fileOutputGainA).connect(audioCtx.destination); 
+            
+            // 2. 文件播放线路 B
+            fileNodeB = audioCtx.createMediaElementSource(audioPlayerB);
+            fileVisualGainB = audioCtx.createGain(); // 视觉增益
+            fileOutputGainB = audioCtx.createGain(); // 静音增益
+            fileVisualGainB.gain.value = 0.0;
+            fileOutputGainB.gain.value = 0.001;
+            fileNodeB.connect(fileVisualGainB).connect(analyser); 
+            fileNodeB.connect(fileOutputGainB).connect(audioCtx.destination); 
+
+            // 3. 麦克风线路
+            if(document.getElementById('use-mic').checked) {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ 
+                        audio: { 
+                            echoCancellation: false,
+                            noiseSuppression: false,
+                            autoGainControl: false 
+                        } 
+                    });
+                    micNode = audioCtx.createMediaStreamSource(stream);
+                    micGainNode = audioCtx.createGain(); 
+                    micGainNode.gain.value = 0.5; // 麦克风默认增益 0.5 (用于归一化)
+                    micNode.connect(micGainNode).connect(analyser);
+                    console.log("麦克风已连接");
+                } catch(e) { 
+                    console.warn("麦克风连接失败:", e.name, e.message);
+                }
+            }
+            syncParams(); 
+            startVisualizer();
+            // 初始设置第一个播放器为目标
+            currentTargetPlayer = audioPlayerA; 
+        }
+
+        function startVisualizer() {
+            const canvas = document.getElementById('visualizer');
+            const ctx = canvas.getContext('2d', { alpha: false });
+            const bufferLength = analyser.frequencyBinCount;
+            const dataArray = new Float32Array(bufferLength);
+            const colorMap = [];
+            for (let i=0; i<256; i++) {
+                let r,g,b; let val=i/255;
+                if(val<0.1){ let k=255-(val*40); r=k;g=k;b=k; } 
+                else if(val<0.4){ let k=(val-0.1)/0.3; r=100*(1-k); g=100*(1-k); b=255; }
+                else if(val<0.8){ let k=(val-0.4)/0.4; r=200*k+50; g=50*(1-k); b=255; }
+                else{ let k=(val-0.8)/0.2; r=255; g=0; b=255*(1-k); }
+                colorMap[i] = `rgb(${Math.floor(r)},${Math.floor(g)},${Math.floor(b)})`;
+            }
+            
+            let autoGainOffset = 0;
+
+            function draw() {
+                requestAnimationFrame(draw);
+                analyser.getFloatFrequencyData(dataArray);
+                const w = canvas.width; const h = canvas.height;
+                ctx.drawImage(canvas, 1, 0, w-1, h, 0, 0, w-1, h);
+                const nyquist = audioCtx.sampleRate/2;
+                const maxFreq = 20000; // Stabilize at 20kHz
+
+                if (isAutoNorm) {
+                    let maxDb = -160;
+                    // 仅计算 min(10k, 当前最高显示频率) 以下的峰值
+                    const cutFreq = Math.min(10000, maxFreq);
+                    const cutBin = Math.floor((cutFreq/nyquist)*bufferLength); 
+                    for (let i=0; i<cutBin; i++) if (dataArray[i]>maxDb) maxDb=dataArray[i];
+                    let targetOffset = -30 - maxDb;
+                    if (targetOffset>80) targetOffset=80; if(targetOffset<0) targetOffset=0;
+                    autoGainOffset += (targetOffset - autoGainOffset) * 0.05;
+                } else { autoGainOffset = 0; }
+
+                for (let y=0; y<h; y++) {
+                    const percent = 1-(y/h);
+                    const targetFreq = percent*maxFreq; // 将垂直频率映射限制在 maxFreq
+                    const bin = Math.floor((targetFreq/nyquist)*bufferLength);
+                    if(bin>=bufferLength) continue;
+                    let db = dataArray[bin]; if(db===-Infinity) db=-160;
+                    let boost = targetFreq>2000 ? p.boost * Math.log10(targetFreq/2000) : 0;
+                    let norm = (db + p.gain + autoGainOffset + boost + 100)*2.5 - 30; 
+                    if(norm<0) norm=0; if(norm>255) norm=255;
+                    ctx.fillStyle = colorMap[Math.floor(norm)];
+                    ctx.fillRect(w-1, y, 1, 1);
+                }
+            }
+            canvas.width = canvas.parentElement.offsetWidth;
+            canvas.height = canvas.parentElement.offsetHeight;
+            draw();
+        }
+
+        // --- 逻辑控制 (实现交叉渐变) ---
+        function executeCommand(device, state) {
+            initAudioEngine();
+            const now = audioCtx.currentTime;
+            const fadeDuration = 0.4; // 400ms 渐变时间 (快一点，保持稳定)
+            const leadInTime = 0.5;  // 500ms 纯音频前导
+
+            // 1. UI 更新 (结论部分)
+            const resEl = document.getElementById('status-result');
+            const subEl = document.getElementById('status-sub');
+            
+            if (device === 'No Device') {
+                resEl.innerText = "NO DEVICE"; resEl.style.color = "#333"; 
+                subEl.innerText = "Standby"; 
+                // 立即将两个音源渐出
+                const activeGain = currentTargetPlayer === audioPlayerA ? fileVisualGainB : fileVisualGainA;
+                activeGain.gain.cancelScheduledValues(now);
+                activeGain.gain.linearRampToValueAtTime(0.0, now + fadeDuration);
+                // 停止播放器 (可选，因为音量已经降到 0)
+                setTimeout(() => {
+                    audioPlayerA.pause();
+                    audioPlayerB.pause();
+                }, fadeDuration * 1000);
+                return;
+            }
+
+            resEl.innerText = device;
+            resEl.style.color = state === 'normal' ? "#009900" : "#d32f2f";
+            subEl.innerText = state === 'normal' ? "Status: Normal" : "Status: ABNORMAL!";
+            subEl.style.color = state === 'normal' ? "#555" : "#d32f2f";
+            
+            const url = registry[device][state];
+            if(url) {
+                // 确定 A/B 播放器和增益节点
+                const incomingPlayer = currentTargetPlayer;
+                const incomingGain = incomingPlayer === audioPlayerA ? fileVisualGainA : fileVisualGainB;
+                
+                // 确定旧的播放器和增益节点
+                const outgoingPlayer = incomingPlayer === audioPlayerA ? audioPlayerB : audioPlayerA;
+                const outgoingGain = outgoingPlayer === audioPlayerA ? fileVisualGainA : fileVisualGainB;
+
+                // 2. 交叉渐变逻辑
+                
+                // 2.1 准备新音源 (Incoming)
+                incomingPlayer.src = url;
+                incomingPlayer.load();
+                // 立即播放 (静音播放，保证 Web Audio API 运行)
+                incomingPlayer.play().catch(e=>console.log("Incoming play failed", e));
+                
+                // 设置新音源从 0 渐入到 1.0
+                incomingGain.gain.cancelScheduledValues(now);
+                incomingGain.gain.setValueAtTime(0.0, now);
+                incomingGain.gain.linearRampToValueAtTime(1.0, now + fadeDuration);
+
+                // 2.2 渐出旧音源 (Outgoing)
+                if(currentActivePlayer) { 
+                    outgoingGain.gain.cancelScheduledValues(now);
+                    outgoingGain.gain.linearRampToValueAtTime(0.0, now + fadeDuration);
+                    // 在渐出完成后暂停旧播放器
+                    setTimeout(() => {
+                        outgoingPlayer.pause();
+                        // 确保旧播放器回到起点，为下次渐入做准备
+                        outgoingPlayer.currentTime = 0; 
+                    }, fadeDuration * 1000);
+                }
+
+                // 3. 语音前导
+                setTimeout(() => {
+                    speakText(device + " " + state);
+                }, (fadeDuration + leadInTime) * 1000); // 渐变完成 + 前导时间后播报
+
+                // 4. 更新下一个目标播放器 (为下次切换做准备)
+                currentActivePlayer = incomingPlayer;
+                currentTargetPlayer = outgoingPlayer;
+
+            } else {
+                 // 如果没有音频文件，则直接播报，并确保两个音源都渐出
+                 speakText(device + " " + state);
+                 fileVisualGainA.gain.cancelScheduledValues(now);
+                 fileVisualGainB.gain.cancelScheduledValues(now);
+                 fileVisualGainA.gain.linearRampToValueAtTime(0.0, now + fadeDuration);
+                 fileVisualGainB.gain.linearRampToValueAtTime(0.0, now + fadeDuration);
+            }
+        }
+        
+        // ... (speakText, setGlobalState, sendCmd, MQTT functions, startDisplay, startController, exitController, toggleHiddenSettings, switchServer 保持不变) ...
+        function speakText(text) {
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = 'en-US'; window.speechSynthesis.speak(u);
+        }
+
+        function setGlobalState(state) {
+            currentGlobalState = state;
+            document.getElementById('btn-state-normal').className = state==='normal'?"state-opt normal active":"state-opt normal";
+            document.getElementById('btn-state-abnormal').className = state==='abnormal'?"state-opt active":"state-opt";
+        }
+        function sendCmd(dev) {
+            if(!client || !client.isConnected()) { alert("未连接"); return; }
+            const payload = JSON.stringify({ type:'device', val:dev, state:currentGlobalState });
+            const message = new Paho.MQTT.Message(payload);
+            message.destinationName = myTopic;
+            client.send(message);
+        }
+        function connectMQTT(isReceiver) {
+            const clientID = "id_" + Math.random().toString(16).substr(2, 8);
+            client = new Paho.MQTT.Client(mqttConfig.host, mqttConfig.port, mqttConfig.path, clientID);
+            client.connect({
+                useSSL: true, 
+                onSuccess: () => { 
+                    document.getElementById('conn-status').innerText = "✅ 服务器已连接";
+                    if(isReceiver) client.subscribe(myTopic); 
+                }
+            });
+            client.onMessageArrived = (msg) => {
+                if(document.getElementById('display-view').style.display === 'flex') {
+                    const data = JSON.parse(msg.payloadString);
+                    if(data.type === 'device') executeCommand(data.val, data.state);
+                }
+            };
+        }
+        async function startDisplay() {
+            const setupCard = document.querySelector('.section-card').innerHTML;
+            document.getElementById('settings-clone-target').innerHTML = setupCard;
+            document.querySelectorAll('#hidden-settings input').forEach(input => input.oninput = syncParams);
+            document.getElementById('setup-view').style.display = 'none';
+            document.getElementById('display-view').style.display = 'flex';
+            
+            // 如果启用了麦克风，先请求权限
+            if(document.getElementById('use-mic').checked) {
+                try {
+                    await requestMicrophonePermission();
+                } catch(e) {
+                    console.warn("麦克风权限请求失败或被拒绝: ", e.message);
+                }
+            }
+            
+            initAudioEngine(); connectMQTT(true);
+        }
+        
+        // 明确的麦克风权限请求函数
+        async function requestMicrophonePermission() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: { 
+                        echoCancellation: false,
+                        noiseSuppression: false,
+                        autoGainControl: false 
+                    } 
+                });
+                // 立即停止流，仅用于请求权限
+                stream.getTracks().forEach(track => track.stop());
+                console.log("麦克风权限已获取");
+                return true;
+            } catch(error) {
+                console.error("麦克风权限请求失败:", error.name, error.message);
+                throw error;
+            }
+        }
+        function startController() {
+            document.getElementById('setup-view').style.display = 'none';
+            document.getElementById('control-view').style.display = 'block';
+            connectMQTT(false);
+        }
+        function exitController() {
+            document.getElementById('control-view').style.display = 'none';
+            document.getElementById('setup-view').style.display = 'flex';
+        }
+        function toggleHiddenSettings() {
+            const el = document.getElementById('hidden-settings');
+            el.style.display = el.style.display === 'block' ? 'none' : 'block';
+        }
+        function switchServer() { alert("切换服务器逻辑可在此扩展"); }
+    </script>
+</body>
+</html>
